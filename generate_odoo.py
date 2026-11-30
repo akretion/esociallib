@@ -407,8 +407,8 @@ EMPLOYEE_MAP: Final = {
     "2299": {"cpfTrab": "vat"},
     "1200": {"cpfTrab": "vat", "matricula": "barcode"},
     "1210": {"cpfTrab": "vat"},
-    "1299": {"cpfTrab": "vat"},
 }
+
 
 EMPLOYEE_BLOCK: Final = '''
     employee_id = fields.Many2one(
@@ -465,7 +465,7 @@ CONTRACT_BLOCK: Final = '''
 # inscription type are the only things the two have in common, and typing them
 # again is how they diverge.
 COMPANY_MAP: Final = {
-    "1000": {"nrInsc": "vat", "tpInsc": "esocial_tp_insc"},
+    "1000": {"tpInsc": "esocial_tp_insc"},
     "1005": {"nrInsc": "vat", "tpInsc": "esocial_tp_insc"},
 }
 
@@ -474,6 +474,17 @@ COMPANY_BLOCK: Final = '''
     def _onchange_company_id(self):
         """Prefill the inscription from the company of the event."""
         self._esocial_fill_from(self.company_id, COMPANY_FIELDS)
+'''
+
+# evtInfoEmpregador wants the CNPJ root (8 positions), except for five legal
+# natures that declare the full CNPJ: the copy has to go through the mixin.
+EMPLOYER_BLOCK: Final = '''
+    @api.onchange("company_id")
+    def _onchange_company_id(self):
+        """Prefill the employer inscription: the CNPJ root, per the leiaute."""
+        self._esocial_fill_from(self.company_id, COMPANY_FIELDS)
+        if not self.esocial1000_nrInsc:
+            self.esocial1000_nrInsc = self._esocial_employer_inscription()
 '''
 
 ESTABLISHMENT_BLOCK: Final = '''
@@ -662,7 +673,11 @@ def write_business_module(
                     else ""
                 ),
                 company_block=(
-                    COMPANY_BLOCK.replace("COMPANY_FIELDS", f"_company_fields{code}")
+                    (
+                        EMPLOYER_BLOCK
+                        if code == "1000"
+                        else COMPANY_BLOCK
+                    ).replace("COMPANY_FIELDS", f"_company_fields{code}")
                     if code in COMPANY_MAP
                     else ""
                 ),
