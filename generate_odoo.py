@@ -368,23 +368,32 @@ class Esocial{code}(spec_models.StackedModel, spec_view.SpecViewMixin):
 '''
 
 
+# (suffix, label, event codes, sequence, menu parent)
 GROUPS: Final = (
-    ("tabelas", "Tabelas", range(1000, 1100), 10),
-    ("nao_periodicos", "Não periódicos", range(2100, 2600), 20),
-    ("periodicos", "Periódicos", range(1100, 2100), 30),
-    ("exclusao", "Exclusão", range(3000, 3600), 40),
-    ("totalizadores", "Totalizadores", range(5000, 5600), 50),
-    ("processo", "Processo trabalhista", range(8200, 8300), 60),
+    ("tabelas", "Tabelas", range(1000, 1100), 10, "settings"),
+    ("nao_periodicos", "Não periódicos", range(2100, 2600), 20, "root"),
+    ("periodicos", "Periódicos", range(1100, 2100), 30, "root"),
+    ("exclusao", "Exclusão", range(3000, 3600), 40, "root"),
+    ("totalizadores", "Totalizadores", range(5000, 5600), 50, "root"),
+    ("processo", "Processo trabalhista", range(8200, 8300), 60, "root"),
+)
+
+# The reference tables (S-1000..S-1070) are configuration data, not events the
+# user creates: they belong under eSocial > Settings, like any other mapping.
+SETTINGS_MENU: Final = (
+    '    <menuitem id="menu_l10n_br_esocial_settings" name="Settings"'
+    ' parent="menu_l10n_br_esocial_root" sequence="90"'
+    ' groups="base.group_system" />'
 )
 
 
-def group_of(code: str) -> tuple[str, str, int]:
-    """Return (xml_id suffix, label, sequence) of the menu group of an event."""
+def group_of(code: str) -> tuple[str, str, int, str]:
+    """Return (xml_id suffix, label, sequence, parent) of the event's menu group."""
     number = int(code[-4:])
-    for suffix, label, codes, sequence in GROUPS:
+    for suffix, label, codes, sequence, parent in GROUPS:
         if number in codes:
-            return suffix, label, sequence
-    return "outros", "Outros", 90
+            return suffix, label, sequence, parent
+    return "outros", "Outros", 90, "root"
 
 
 def short_description(description: str, limit: int = 60) -> str:
@@ -447,14 +456,20 @@ def write_business_module(
         "<odoo>",
         '    <menuitem id="menu_l10n_br_esocial_root" name="eSocial" sequence="60" />',
     ]
-    for suffix, label, _codes, sequence in GROUPS:
+    lines.append(SETTINGS_MENU)
+    for suffix, label, _codes, sequence, parent in GROUPS:
+        parent_id = (
+            "menu_l10n_br_esocial_settings"
+            if parent == "settings"
+            else "menu_l10n_br_esocial_root"
+        )
         lines.append(
             f'    <menuitem id="menu_l10n_br_esocial_{suffix}" name="{label}"'
-            f' parent="menu_l10n_br_esocial_root" sequence="{sequence}" />'
+            f' parent="{parent_id}" sequence="{sequence}" />'
         )
     for index, spec in enumerate(sorted(specs, key=lambda s: s["code"]), start=1):
         code = spec["event"]
-        suffix, _label, _sequence = group_of(spec["code"])
+        suffix, _label, _sequence, _parent = group_of(spec["code"])
         title = spec["description"]
         menu_title = f"S-{code} {short_description(spec['description'])}"
         lines.extend(
