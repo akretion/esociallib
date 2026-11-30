@@ -166,3 +166,140 @@ def test_urls_point_to_the_restricted_environment_by_default():
     assert "producaorestrita" in client.url_envio
     assert client.url_envio.endswith("WsEnviarLoteEventos.svc")
     assert client.url_consulta.endswith("WsConsultarLoteEventos.svc")
+
+
+class _StubClient:
+    """Stands for brazil-fiscal-client >= 1.1 (has send_raw)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def send_raw(self, url, payload, action=None):
+        self.calls.append((url, payload, action))
+        return RETORNO_ENVIO.encode()
+
+
+class _OldStubClient:
+    """Stands for brazil-fiscal-client < 1.1 (only the private _post)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def _post(self, url, data, headers):
+        self.calls.append((url, data, headers))
+        return RETORNO_ENVIO.encode()
+
+
+def test_enviar_uses_send_raw_when_available(monkeypatch):
+    stub = _StubClient()
+    client = Transmissao(ambiente="restrita", fake_certificate=True)
+    monkeypatch.setattr(client, "_client", lambda: (stub, None))
+
+    result = client.enviar(lote([_signed_lote()], "1", "12345678000199", grupo=1))
+
+    assert result.protocolo == "1.1.0000000000000002026"
+    assert len(stub.calls) == 1
+    url, payload, action = stub.calls[0]
+    assert url.endswith("WsEnviarLoteEventos.svc")
+    assert action == ACTIONS["enviar"]
+    assert b"SOAPAction" not in payload  # that is a header, not part of the body
+
+
+def _signed_lote() -> bytes:
+    from esociallib import parse, render, sign
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    import datetime
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "t")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    return sign(
+        render(parse(SAMPLES / "s3000_evtExclusao.xml")),
+        cert.public_bytes(serialization.Encoding.PEM),
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ),
+    )
+
+
+def test_consultar_passes_the_consulta_action(monkeypatch):
+    stub = _StubClient()
+    client = Transmissao(ambiente="restrita", fake_certificate=True)
+    monkeypatch.setattr(client, "_client", lambda: (stub, None))
+
+    client.consultar("1.1.0000000000000002026")
+
+    url, _payload, action = stub.calls[0]
+    assert url.endswith("WsConsultarLoteEventos.svc")
+    assert action == ACTIONS["consultar"]
+
+
+def test_enviar_falls_back_to_the_private_post(monkeypatch):
+    stub = _OldStubClient()
+    client = Transmissao(ambiente="restrita", fake_certificate=True)
+    monkeypatch.setattr(client, "_client", lambda: (stub, None))
+
+    result = client.enviar(lote([_signed_lote()], "1", "12345678000199", grupo=1))
+
+    assert result.protocolo == "1.1.0000000000000002026"
+    _url, data, headers = stub.calls[0]
+    assert isinstance(data, str)
+    assert headers["SOAPAction"] == ACTIONS["enviar"]
+
+
+def test_enviar_through_the_real_brazil_fiscal_client(monkeypatch):
+    """The real client path: send_raw + PKCS#12 session, nothing re-serialized."""
+    pytest.importorskip("brazil_fiscal_client")
+    import brazil_fiscal_client.fiscal_client as fiscal_client
+
+    from brazil_fiscal_client.fiscal_client import FiscalClient
+
+    if not hasattr(FiscalClient, "send_raw"):
+        pytest.skip("brazil-fiscal-client < 1.1 has no send_raw")
+
+    captured = {}
+
+    class FakeResponse:
+        content = RETORNO_ENVIO.encode()
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+    def fake_post(self, url, data=None, headers=None, timeout=None):
+        captured.update(url=url, data=data, headers=headers, timeout=timeout)
+        return FakeResponse()
+
+    monkeypatch.setattr(fiscal_client.requests.Session, "post", fake_post)
+
+    client = Transmissao(
+        ambiente="restrita",
+        pkcs12_data=b"fake",
+        pkcs12_password="123456",
+        fake_certificate=True,
+    )
+    payload = lote([_signed_lote()], "1", "12345678000199", grupo=1)
+    result = client.enviar(payload)
+
+    assert result.protocolo == "1.1.0000000000000002026"
+    assert captured["url"].endswith("WsEnviarLoteEventos.svc")
+    assert captured["headers"]["SOAPAction"] == ACTIONS["enviar"]
+    signed = payload.split(b"<eSocial", 1)[1]
+    assert signed[:40] in captured["data"]  # the signed lote went in untouched

@@ -245,24 +245,28 @@ class Transmissao:
         )
         return client, getattr(client, "session", None)
 
-    def _post(self, url: str, payload: bytes) -> bytes:
+    def _post(self, url: str, payload: bytes, action: str = "enviar") -> bytes:
         """POST the SOAP envelope.
 
-        With `brazil-fiscal-client` we reuse its session/PKCS#12 mounting; it
-        exposes no ``send_raw`` yet, so ``_post`` (its raw-body entry point) is
-        used deliberately instead of duplicating the adapter logic here.
+        With `brazil-fiscal-client` we reuse its session and PKCS#12 mounting.
+        ``send_raw()`` is the public entry point for a pre-serialized envelope
+        (brazil-fiscal-client >= 1.1); older releases only expose the private
+        ``_post``, which is used as a fallback so the module keeps working with
+        the version already pinned in the Odoo deployments.
         """
-        client, session = self._client()
+        client, _session = self._client()
         if client is not None:
-            return client._post(  # noqa: SLF001 - see the docstring above
-                url, data=payload.decode("utf-8"), headers=self._headers()
+            if hasattr(client, "send_raw"):
+                return client.send_raw(url, payload, action=ACTIONS[action])
+            return client._post(  # noqa: SLF001 - fallback, see docstring
+                url, data=payload.decode("utf-8"), headers=self._headers(action)
             )
         import requests
 
         response = requests.post(
             url,
             data=payload,
-            headers=self._headers(),
+            headers=self._headers(action),
             timeout=self.timeout,
             verify=self.verify_ssl,
             cert=(
@@ -274,36 +278,19 @@ class Transmissao:
         response.raise_for_status()
         return response.content
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, action: str = "enviar") -> dict[str, str]:
         return {
             "Content-Type": "text/xml; charset=utf-8",
-            "SOAPAction": ACTIONS["enviar"],
+            "SOAPAction": ACTIONS[action],
         }
 
     def enviar(self, lote_xml: bytes | str) -> LoteResult:
         payload = soap_envelope(lote_xml, "enviar")
-        return parse_response(self._post(self.url_envio, payload))
+        return parse_response(self._post(self.url_envio, payload, "enviar"))
 
-    def consultar(self, protocolo: str, tp_insc: str = "1", nr_insc: str = "") -> LoteResult:
+    def consultar(
+        self, protocolo: str, tp_insc: str = "1", nr_insc: str = ""
+    ) -> LoteResult:
         document = consulta_document(protocolo, tp_insc, nr_insc)
         payload = soap_envelope(document, "consultar")
-        headers = self._headers()
-        headers["SOAPAction"] = ACTIONS["consultar"]
-        client, _session = self._client()
-        if client is not None:
-            response = client._post(  # noqa: SLF001
-                self.url_consulta, data=payload.decode("utf-8"), headers=headers
-            )
-        else:
-            import requests
-
-            raw = requests.post(
-                self.url_consulta,
-                data=payload,
-                headers=headers,
-                timeout=self.timeout,
-                verify=self.verify_ssl,
-            )
-            raw.raise_for_status()
-            response = raw.content
-        return parse_response(response)
+        return parse_response(self._post(self.url_consulta, payload, "consultar"))
