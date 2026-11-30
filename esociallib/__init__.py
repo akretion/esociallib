@@ -22,7 +22,7 @@ Signing and reference tables::
     tabelas.codes("19")  # motivos de desligamento
 """
 
-from esociallib import assinatura, comunicacao, tabelas, validation
+from esociallib import assinatura, comunicacao, tabelas, transmissao, validation
 from esociallib.api import (
     EVENTS,
     EventSpec,
@@ -50,6 +50,7 @@ __all__ = [
     "render_bytes",
     "sign",
     "tabelas",
+    "transmissao",
     "validate",
     "validation",
     "verify",
