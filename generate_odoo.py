@@ -349,14 +349,18 @@ def prune_dangling(module_dir: Path) -> list[str]:
     return pruned
 
 
-EVENT_TEMPLATE: Final = '''from odoo.addons.spec_driven_model.models import spec_models, spec_view
+EVENT_TEMPLATE: Final = '''{odoo_import}
+from odoo.addons.spec_driven_model.models import spec_models, spec_view
 
+spec_schema = "esocial"
+spec_version = "{code}"
+{employee_fields}{contract_fields}{company_fields}
 
 class Esocial{code}(spec_models.StackedModel, spec_view.SpecViewMixin):
     """{description}"""
 
     _name = "l10n_br_esocial.event.{code}"
-    _description = "S-{code} {description}"
+{description_block}
 
     _inherit = ["esocial.{code}.esocial{code}", "l10n_br_esocial.event.mixin"]
 
@@ -366,49 +370,195 @@ class Esocial{code}(spec_models.StackedModel, spec_view.SpecViewMixin):
     _esocial{code}_stacking_mixin = "esocial.{code}.esocial{code}"
     # where the xsdata binding lives: spec_driven_model imports it to build the
     # binding from the record (export) and to populate the record (import)
-    _esocial{code}_binding_module = "{binding_module}"
+{binding_block}
 
     def _get_spec_view_page_title(self, spec_prefix):
         if spec_prefix == "esocial{code}":
             return "S-{code} {short_title}"
         return super()._get_spec_view_page_title(spec_prefix)
+{employee_block}{contract_block}{company_block}{establishment_block}'''
+
+
+# Navigation is organised by the business domain a DP actually works in, not by
+# the layout's own grouping (tabelas / não periódicos / periódicos). The layout
+# taxonomy stays in the code, where it drives generation, validation and lote
+# homogeneity, but it does not drive the menu: a clerk looks for "Admissão" or
+# "Fechamento", not for S-2200 or for "Periódicos".
+USER: Final = "l10n_br_esocial.group_esocial_user"
+MANAGER: Final = "l10n_br_esocial.group_esocial_manager"
+
+# The worker identification the leiaute asks for is the same data the HR module
+# already holds. Rather than a related field (the event must keep the value it
+# was transmitted with, even if the employee changes address or name later), the
+# event carries a pointer to the employee and prefills its own fields from it.
+EMPLOYEE_MAP: Final = {
+    "2200": {
+        "nmTrab": "name",
+        "cpfTrab": "vat",
+        "dtNascto": "birthday",
+        # barcode is the badge Odoo knows about; the eSocial matricula is the
+        # employer's own registration, so the field stays editable
+        "matricula": "barcode",
+        "sexo": "gender",
+        "estCiv": "marital",
+        "racaCor": "ethnicity.code",
+        "grauInstr": "education_level_id.code",
+    },
+    "2299": {"cpfTrab": "vat"},
+    "1200": {"cpfTrab": "vat", "matricula": "barcode"},
+    "1210": {"cpfTrab": "vat"},
+    "1299": {"cpfTrab": "vat"},
+}
+
+EMPLOYEE_BLOCK: Final = '''
+    employee_id = fields.Many2one(
+        "hr.employee", string="Funcionário", index=True, ondelete="restrict"
+    )
+
+    @api.onchange("employee_id")
+    def _onchange_employee_id(self):
+        """Prefill the worker identification from the employee.
+
+        Only what is still empty: the event keeps the values it was filled with,
+        and the fields stay editable for a declaration about someone who is not
+        (or no longer) an employee record. The enum and code conversions live in
+        the mixin, next to the other leiaute rules.
+        """
+        self._esocial_fill_from(self.employee_id, EMPLOYEE_FIELDS)
 '''
 
 
-# (suffix, label, event codes, sequence, menu parent)
-GROUPS: Final = (
-    ("tabelas", "Tabelas", range(1000, 1100), 10, "settings"),
-    ("nao_periodicos", "Não periódicos", range(2100, 2600), 20, "expert"),
-    ("periodicos", "Periódicos", range(1100, 2100), 30, "expert"),
-    ("exclusao", "Exclusão", range(3000, 3600), 40, "expert"),
-    ("totalizadores", "Totalizadores", range(5000, 5600), 50, "expert"),
-    ("processo", "Processo trabalhista", range(8200, 8300), 60, "expert"),
+# The admission declares what the contract already knows. Prefill, never a
+# related field: a later raise or a change of job is S-2206, it must not rewrite
+# the admission that was transmitted.
+CONTRACT_MAP: Final = {
+    "2200": {
+        "dtAdm": "date_start",
+        "tpAdmissao": "admission_type_id.code",
+        "nmCargo": "job_id.name",
+        "CBOCargo": "job_id.cbo_id.code",
+        "matricula": "employee_id.barcode",
+        # the establishment of the worker, which is not necessarily the company
+        # holding the event: a filial declares its own CNPJ
+        "nrInsc": "company_id.vat",
+        "tpInsc": "company_id.esocial_tp_insc",
+    },
+}
+
+CONTRACT_BLOCK: Final = '''
+    contract_id = fields.Many2one(
+        "hr.contract", string="Contrato", index=True, ondelete="restrict"
+    )
+
+    @api.onchange("contract_id")
+    def _onchange_contract_id(self):
+        """Prefill the admission from the contract and the establishment."""
+        if not self.contract_id:
+            return
+        if not self.employee_id:
+            self.employee_id = self.contract_id.employee_id
+        self._esocial_fill_from(self.contract_id, CONTRACT_FIELDS)
+'''
+
+# The reference tables are dated declarations of an entity Odoo already holds:
+# the company (S-1000) and its establishments (S-1005). The CNPJ and the
+# inscription type are the only things the two have in common, and typing them
+# again is how they diverge.
+COMPANY_MAP: Final = {
+    "1000": {"nrInsc": "vat", "tpInsc": "esocial_tp_insc"},
+    "1005": {"nrInsc": "vat", "tpInsc": "esocial_tp_insc"},
+}
+
+COMPANY_BLOCK: Final = '''
+    @api.onchange("company_id")
+    def _onchange_company_id(self):
+        """Prefill the inscription from the company of the event."""
+        self._esocial_fill_from(self.company_id, COMPANY_FIELDS)
+'''
+
+ESTABLISHMENT_BLOCK: Final = '''
+    establishment_company_id = fields.Many2one(
+        "res.company",
+        string="Estabelecimento",
+        help="Filial declarada neste evento. Vazio: a própria empresa do evento.",
+    )
+
+    @api.onchange("establishment_company_id")
+    def _onchange_establishment_company_id(self):
+        self._esocial_fill_from(
+            self.establishment_company_id or self.company_id, COMPANY_FIELDS
+        )
+'''
+
+
+# (xml id suffix, label, sequence, parent suffix, groups)
+DOMAINS: Final = (
+    ("vinculos", "Trabalhadores e vínculos", 10, "root", USER),
+    ("folha", "Folha e remuneração", 20, "root", USER),
+    ("sst", "Saúde e segurança do trabalho", 30, "root", USER),
+    ("transmissao", "Transmissão e retorno", 40, "root", USER),
+    ("configuracao", "Configuração", 90, "root", "base.group_system"),
+    ("tabelas", "Tabelas", 10, "configuracao", "base.group_system"),
 )
 
-# The reference tables (S-1000..S-1070) are configuration data, not events the
-# user creates: they belong under eSocial > Settings, like any other mapping.
-# The per-event schema forms are the reference, not the daily UI: DP users work
-# through the task menus (Admissões, Remuneração, Pendências) and only an
-# administrator opens a raw leiaute form.
-EXPERT_MENU: Final = (
-    '    <menuitem id="menu_l10n_br_esocial_expert" name="Expert"'
-    ' parent="menu_l10n_br_esocial_root" sequence="80"'
-    ' groups="l10n_br_esocial.group_esocial_manager" />'
-)
-SETTINGS_MENU: Final = (
-    '    <menuitem id="menu_l10n_br_esocial_settings" name="Settings"'
-    ' parent="menu_l10n_br_esocial_root" sequence="90"'
-    ' groups="base.group_system" />'
-)
+# Events whose menu entry is not the plain "S-XXXX <title>": either a task screen
+# already covers the day to day work (and the raw leiaute form is manager only),
+# or the label is the operation rather than the document.
+EVENT_MENUS: Final = {
+    "2200": ("vinculos", "Admissões — leiaute S-2200", MANAGER),
+    "2299": ("vinculos", "Desligamentos (S-2299)", USER),
+    "1200": ("folha", "Remuneração — leiaute S-1200", MANAGER),
+    "1210": ("folha", "Pagamentos (S-1210)", USER),
+    "1299": ("folha", "Fechamento (S-1299)", USER),
+    "3000": ("transmissao", "Exclusões (S-3000)", USER),
+}
+
+# First digit of the event code -> (domain, groups) for the events without an
+# explicit entry above. Families: 1xxx tabelas, 2xxx não periódicos, 3xxx
+# periódicos, 5xxx totalizadores (returned by the government), 8xxx processos.
+DEFAULT_BY_FAMILY: Final = {
+    "1": ("tabelas", "base.group_system"),
+    "2": ("vinculos", USER),
+    "3": ("folha", USER),
+    "5": ("folha", MANAGER),
+    "8": ("sst", USER),
+}
 
 
-def group_of(code: str) -> tuple[str, str, int, str]:
-    """Return (xml_id suffix, label, sequence, parent) of the event's menu group."""
-    number = int(code[-4:])
-    for suffix, label, codes, sequence, parent in GROUPS:
-        if number in codes:
-            return suffix, label, sequence, parent
-    return "outros", "Outros", 90, "root"
+def menu_target(code: str) -> tuple[str, str | None, str]:
+    """Return (domain suffix, fixed label or None, groups) for an event."""
+    if code in EVENT_MENUS:
+        return EVENT_MENUS[code]
+    parent, groups = DEFAULT_BY_FAMILY.get(code[0], ("transmissao", USER))
+    return parent, None, groups
+
+
+def _binding_block(code: str, module: str) -> str:
+    """The ``_esocial<code>_binding_module`` line, wrapped when it is too long."""
+    line = f'    _esocial{code}_binding_module = "{module}"'
+    if len(line) <= 88:
+        return line
+    return f'    _esocial{code}_binding_module = (\n        "{module}"\n    )'
+
+
+def _description_block(code: str, title: str) -> str:
+    """The ``_description`` line, wrapped only when it would break 88 columns."""
+    line = f'    _description = "S-{code} {title}"'
+    if len(line) <= 88:
+        return line
+    return f'    _description = (\n        "S-{code} {title}"\n    )'
+
+
+def _field_map_literal(name: str, mapping: dict[str, str], prefix: str) -> str:
+    """A module level ``{event field: attribute}`` map, one entry per line.
+
+    One long line would break ruff's 88 columns on every generated module.
+    """
+    entries = "".join(
+        f'    "{prefix}_{field}": "{attribute}",\n'.replace("{prefix}", prefix)
+        for field, attribute in mapping.items()
+    )
+    return f"{name} = {{\n{entries}}}\n"
 
 
 def short_description(description: str, limit: int = 60) -> str:
@@ -432,7 +582,7 @@ def write_business_module(
 ) -> list[str]:
     """Generate the concrete event models, actions and menus of l10n_br_esocial.
 
-    One sub-package per event (``models/s2200/``), each declaring its own
+    One module per event (``models/s2200.py``), each declaring its own
     ``spec_schema``/``spec_version`` so ``_spec_prefix()`` resolves to
     ``esocial2200`` and the per-event ``_esocial2200_*`` settings are found.
     """
@@ -447,24 +597,81 @@ def write_business_module(
         code = spec["event"]
         title = spec["description"]
         short_title = short_description(spec["description"])
-        package = module_dir / "models" / f"s{code}"
-        package.mkdir(parents=True, exist_ok=True)
-        (package / "__init__.py").write_text(
-            'spec_schema = "esocial"\n'
-            f'spec_version = "{code}"\n\n'
-            "from . import event  # noqa: E402\n",
-            encoding="utf-8",
-        )
-        (package / "event.py").write_text(
+        # One module per event, named after the event: models/s1070.py. The
+        # spec schema and version live at the top of that same module, which is
+        # what _spec_prefix() resolves (see spec_mixin: the module of the class
+        # first, then the package holding it).
+        binding_module = f"esociallib.esocial.bindings.{SCHEMA_VERSION_DIR}.{slug}"
+        event_module = module_dir / "models" / f"s{code}.py"
+        event_module.write_text(
             BUSINESS_HEADER.format(xsd=spec["xsd"])
             + EVENT_TEMPLATE.format(
                 code=code,
                 slug=slug,
                 spec_module=spec_module,
                 description=title,
+                description_block=_description_block(code, title),
+                binding_block=_binding_block(code, binding_module),
+                odoo_import=(
+                    # ruff keeps the two imports apart: a blank line between them
+                    "from odoo import api, fields\n"
+                    if code in EMPLOYEE_MAP or code in CONTRACT_MAP or code == "1005"
+                    else "from odoo import api\n"
+                    if code in COMPANY_MAP
+                    else ""
+                ),
                 short_title=short_title,
-                binding_module=(
-                    f"esociallib.esocial.bindings.{SCHEMA_VERSION_DIR}.{slug}"
+                binding_module=binding_module,
+                employee_fields=(
+                    _field_map_literal(
+                        f"_employee_fields{code}",
+                        EMPLOYEE_MAP[code],
+                        f"esocial{code}",
+                    )
+                    if code in EMPLOYEE_MAP
+                    else ""
+                ),
+                employee_block=(
+                    EMPLOYEE_BLOCK.replace("EMPLOYEE_FIELDS", f"_employee_fields{code}")
+                    if code in EMPLOYEE_MAP
+                    else ""
+                ),
+                contract_fields=(
+                    _field_map_literal(
+                        f"_contract_fields{code}",
+                        CONTRACT_MAP[code],
+                        f"esocial{code}",
+                    )
+                    if code in CONTRACT_MAP
+                    else ""
+                ),
+                contract_block=(
+                    CONTRACT_BLOCK.replace(
+                        "CONTRACT_FIELDS", f"_contract_fields{code}"
+                    )
+                    if code in CONTRACT_MAP
+                    else ""
+                ),
+                company_fields=(
+                    _field_map_literal(
+                        f"_company_fields{code}",
+                        COMPANY_MAP[code],
+                        f"esocial{code}",
+                    )
+                    if code in COMPANY_MAP
+                    else ""
+                ),
+                company_block=(
+                    COMPANY_BLOCK.replace("COMPANY_FIELDS", f"_company_fields{code}")
+                    if code in COMPANY_MAP
+                    else ""
+                ),
+                establishment_block=(
+                    ESTABLISHMENT_BLOCK.replace(
+                        "COMPANY_FIELDS", f"_company_fields{code}"
+                    )
+                    if code == "1005" and code in COMPANY_MAP
+                    else ""
                 ),
             ),
             encoding="utf-8",
@@ -516,40 +723,63 @@ def write_business_module(
     )
     written.append("models/__init__.py")
 
-    # one menu per logical group, one action per event
+    # One parent per business domain, and a leaf per event. A domain is emitted
+    # only when it has children: an empty "Totalizadores" or "Processo
+    # trabalhista" menu is noise the user learns to ignore.
+    descriptions = {spec["event"]: spec["description"] for spec in specs}
+    entries = []
+    used_domains = set()
+    for index, spec in enumerate(sorted(specs, key=lambda s: s["code"]), start=1):
+        code = spec["event"]
+        parent, label, groups = menu_target(code)
+        # A manager-only leiaute leaf is the fallback for the task screens that
+        # cover the same work: it goes last in its domain, never above them.
+        sequence = 90 + index if groups == MANAGER else index
+        entries.append(
+            (
+                code,
+                parent,
+                label or f"S-{code} {short_description(spec['description'])}",
+                groups,
+                sequence,
+            )
+        )
+        used_domains.add(parent)
+
     lines = [
         '<?xml version="1.0" encoding="utf-8" ?>',
         "<odoo>",
         '    <menuitem id="menu_l10n_br_esocial_root" name="eSocial" sequence="60" />',
     ]
-    lines.append(EXPERT_MENU)
-    lines.append(SETTINGS_MENU)
-    for suffix, label, _codes, sequence, parent in GROUPS:
-        parent_id = {
-            "settings": "menu_l10n_br_esocial_settings",
-            "expert": "menu_l10n_br_esocial_expert",
-        }.get(parent, "menu_l10n_br_esocial_root")
+    for suffix, label, sequence, parent, groups in DOMAINS:
+        if suffix == "tabelas":
+            if "tabelas" not in used_domains:
+                continue
+        elif suffix != "configuracao" and suffix not in used_domains:
+            continue
+        parent_id = (
+            "menu_l10n_br_esocial_root"
+            if parent == "root"
+            else f"menu_l10n_br_esocial_{parent}"
+        )
         lines.append(
             f'    <menuitem id="menu_l10n_br_esocial_{suffix}" name="{label}"'
-            f' parent="{parent_id}" sequence="{sequence}" />'
+            f' parent="{parent_id}" sequence="{sequence}" groups="{groups}" />'
         )
-    for index, spec in enumerate(sorted(specs, key=lambda s: s["code"]), start=1):
-        code = spec["event"]
-        suffix, _label, _sequence, _parent = group_of(spec["code"])
-        title = spec["description"]
-        menu_title = f"S-{code} {short_description(spec['description'])}"
+    for code, parent, label, groups, index in entries:
         lines.extend(
             [
                 f'    <record id="action_l10n_br_esocial_event_{code}"'
                 ' model="ir.actions.act_window">',
-                f"        <field name=\"name\">{title}</field>",
+                f'        <field name="name">{descriptions[code]}</field>',
                 f'        <field name="res_model">l10n_br_esocial.event.{code}</field>',
                 '        <field name="view_mode">list,form</field>',
                 "    </record>",
                 f'    <menuitem id="menu_l10n_br_esocial_event_{code}"'
-                f' parent="menu_l10n_br_esocial_{suffix}"'
+                f' name="{label}"'
+                f' parent="menu_l10n_br_esocial_{parent}"'
                 f' action="action_l10n_br_esocial_event_{code}"'
-                f' sequence="{index}" />',
+                f' sequence="{index}" groups="{groups}" />',
             ]
         )
     lines.extend(actions)
