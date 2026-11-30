@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=61.2"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["esociallib*"]
+
+[tool.setuptools.package-data]
+"esociallib.esocial.schemas" = ["*/*.xsd"]
+
+[project]
+name = "esociallib"
+description = "eSocial (Brazil) XML bindings and toolkit, generated from the official XSD package"
+authors = [{ name = "Raphaël Valyi", email = "raphael.valyi@akretion.com.br" }]
+license = { text = "MIT" }
+classifiers = [
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+keywords = ["eSocial", "Brazil", "SPED", "payroll", "e-invoicing", "Odoo", "xsdata"]
+requires-python = ">=3.10"
+dependencies = [
+    "lxml",
+    # Bindings are generated and tested with xsdata 26.x. 24.3+ is enough at
+    # runtime; the upper bound keeps the next breaking generator release out
+    # until the bindings are regenerated and re-tested against it.
+    "xsdata>=24.3,<27",
+]
+dynamic = ["version"]
+
+[project.readme]
+file = "README.md"
+content-type = "text/markdown"
+
+[project.urls]
+Homepage = "https://github.com/akretion/esociallib"
+Source = "https://github.com/akretion/esociallib"
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+]
+
+[tool.setuptools.dynamic]
+version = { attr = "esociallib.__version__" }
+
+[tool.ruff]
+target-version = "py310"
+line-length = 88
+extend-exclude = [
+    # generated: one module per event, never hand-edited
+    "esociallib/esocial/bindings",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "UP", "B", "I", "RUF"]
+ignore = ["UP007", "RUF012"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--color=yes"
