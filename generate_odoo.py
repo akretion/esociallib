@@ -358,12 +358,15 @@ class Esocial{code}(spec_models.StackedModel, spec_view.SpecViewMixin):
     _name = "l10n_br_esocial.event.{code}"
     _description = "S-{code} {description}"
 
-    _inherit = ["esocial.{code}.esocial{code}"]
+    _inherit = ["esocial.{code}.esocial{code}", "l10n_br_esocial.event.mixin"]
 
     _esocial{code}_odoo_module = (
         "odoo.addons.{spec_module}.models.v_s_01_03_00.{slug}"
     )
     _esocial{code}_stacking_mixin = "esocial.{code}.esocial{code}"
+    # where the xsdata binding lives: spec_driven_model imports it to build the
+    # binding from the record (export) and to populate the record (import)
+    _esocial{code}_binding_module = "{binding_module}"
 
     def _get_spec_view_page_title(self, spec_prefix):
         if spec_prefix == "esocial{code}":
@@ -430,6 +433,7 @@ def write_business_module(
     (module_dir / "views").mkdir(parents=True, exist_ok=True)
 
     imports = []
+    actions: list[str] = []
     for spec in specs:
         slug = spec["slug"]
         code = spec["event"]
@@ -451,8 +455,29 @@ def write_business_module(
                 spec_module=spec_module,
                 description=title,
                 short_title=short_title,
+                binding_module=(
+                    f"esociallib.esocial.bindings.{SCHEMA_VERSION_DIR}.{slug}"
+                ),
             ),
             encoding="utf-8",
+        )
+        actions.append(
+            f"""    <record id="action_esocial_generate_{code}" model="ir.actions.server">
+        <field name="name">Gerar XML assinado</field>
+        <field name="model_id" ref="model_l10n_br_esocial_event_{code}" />
+        <field name="binding_model_id" ref="model_l10n_br_esocial_event_{code}" />
+        <field name="binding_view_types">list,form</field>
+        <field name="state">code</field>
+        <field name="code">records.action_esocial_generate()</field>
+    </record>
+    <record id="action_esocial_download_{code}" model="ir.actions.server">
+        <field name="name">Baixar XML assinado</field>
+        <field name="model_id" ref="model_l10n_br_esocial_event_{code}" />
+        <field name="binding_model_id" ref="model_l10n_br_esocial_event_{code}" />
+        <field name="binding_view_types">list,form</field>
+        <field name="state">code</field>
+        <field name="code">action = records.action_esocial_download()</field>
+    </record>"""
         )
         imports.append(f"from . import s{code}")
         written.append(f"models/s{code}")
@@ -519,6 +544,7 @@ def write_business_module(
                 f' sequence="{index}" />',
             ]
         )
+    lines.extend(actions)
     lines.append("</odoo>")
     (module_dir / "views" / "esocial_events.xml").write_text(
         "\n".join(lines) + "\n", encoding="utf-8"
