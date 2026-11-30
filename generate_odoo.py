@@ -113,6 +113,125 @@ def event_specs() -> list[dict[str, str]]:
     return specs
 
 
+
+# The eSocial XSD documents only part of its tags, so xsdata-odoo falls back to
+# the raw tag as the field label ("cpfTrab"). These are the human labels of the
+# tags that appear in every event; anything else is humanised from the tag
+# (camelCase + the abbreviation expansion below). An authoritative version of
+# this map belongs to the eSocial "Leiautes" manual.
+LABELS: Final = {
+    "Id": "ID do evento",
+    "indRetif": "Indicativo de retificação",
+    "nrRecibo": "Número do recibo",
+    "tpAmb": "Tipo de ambiente",
+    "procEmi": "Processo de emissão",
+    "verProc": "Versão do processo de emissão",
+    "tpInsc": "Tipo de inscrição",
+    "nrInsc": "Número de inscrição",
+    "cpfTrab": "CPF do trabalhador",
+    "nmTrab": "Nome do trabalhador",
+    "sexo": "Sexo",
+    "racaCor": "Raça/cor",
+    "estCiv": "Estado civil",
+    "grauInstr": "Grau de instrução",
+    "nmSoc": "Nome social",
+    "dtNascto": "Data de nascimento",
+    "paisNascto": "País de nascimento",
+    "paisNac": "País de nacionalidade",
+    "matricula": "Matrícula",
+    "tpRegTrab": "Tipo de regime trabalhista",
+    "tpRegPrev": "Tipo de regime previdenciário",
+    "cadIni": "Cadastro inicial",
+    "dtAdm": "Data de admissão",
+    "tpAdmissao": "Tipo de admissão",
+    "indAdmissao": "Indicativo de admissão",
+    "tpRegJor": "Tipo de regime de jornada",
+    "natAtividade": "Natureza da atividade",
+    "dtBase": "Data base",
+    "cnpjSindCategProf": "CNPJ do sindicato da categoria profissional",
+    "codCateg": "Código da categoria",
+    "codCBO": "CBO",
+    "vrSalFx": "Valor do salário fixo",
+    "undSalFixo": "Unidade do salário fixo",
+    "dscSalVar": "Descrição do salário variável",
+    "tpContr": "Tipo de contrato",
+    "dtTerm": "Data de término",
+    "clauAssec": "Cláusula assecuratória",
+    "qtdHrsSem": "Quantidade de horas semanais",
+    "tpJornada": "Tipo de jornada",
+    "dtDeslig": "Data de desligamento",
+    "codMotivoDeslig": "Motivo do desligamento",
+    "indPagtoApi": "Indicativo de pagamento de API",
+    "indApuracao": "Indicativo de apuração",
+    "perApur": "Período de apuração",
+    "tpEvento": "Tipo de evento",
+    "nrRecEvt": "Número do recibo do evento",
+    "cpfBenef": "CPF do beneficiário",
+    "cpfDep": "CPF do dependente",
+    "nmDep": "Nome do dependente",
+    "tpDep": "Tipo de dependente",
+    "dtIni": "Data inicial",
+    "dtFim": "Data final",
+    "iniValid": "Início da validade",
+    "fimValid": "Fim da validade",
+    "idePeriodo": "Período de validade",
+    "dtVenc": "Data de vencimento",
+    "nrProcTrab": "Número do processo trabalhista",
+    "obsCont": "Observação",
+}
+
+# tag prefixes used all over the leiaute, expanded when humanising a tag
+ABBREVIATIONS: Final = {
+    "tp": "Tipo",
+    "nm": "Nome",
+    "nr": "Número",
+    "dt": "Data",
+    "dh": "Data/hora",
+    "ind": "Indicativo",
+    "vr": "Valor",
+    "vlr": "Valor",
+    "qtd": "Quantidade",
+    "cod": "Código",
+    "dsc": "Descrição",
+    "per": "Período",
+    "ide": "Identificação",
+    "info": "Informações",
+    "cpf": "CPF",
+    "cnpj": "CNPJ",
+    "cbo": "CBO",
+    "uf": "UF",
+    "cep": "CEP",
+    "id": "ID",
+    "obs": "Observação",
+    "seq": "Sequência",
+}
+
+
+def humanize(tag: str) -> str:
+    """``codMotivoDeslig`` -> ``Código Motivo Deslig`` (last resort label)."""
+    if tag in LABELS:
+        return LABELS[tag]
+    words = re.findall(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", tag) or [tag]
+    expanded = [ABBREVIATIONS.get(word.lower(), word.capitalize()) for word in words]
+    return " ".join(expanded)
+
+
+def apply_labels(path: Path) -> int:
+    """Replace the raw-tag labels the generator emits when the XSD has no doc."""
+    text = path.read_text(encoding="utf-8")
+    changed = 0
+    for tag in set(re.findall(r'string="([A-Za-z_][A-Za-z0-9_]*)"', text)):
+        if f"_{tag} = fields." not in text:
+            continue  # a real doc-derived label, not the tag fallback
+        label = humanize(tag)
+        if label == tag:
+            continue
+        text, count = re.subn(rf'string="{tag}"', f'string="{label}"', text)
+        changed += count
+    path.write_text(text, encoding="utf-8")
+    return changed
+
+
 def post_process(path: Path, spec: dict[str, str]) -> None:
     """Strip what must not be committed, and pin the header."""
     text = path.read_text(encoding="utf-8")
@@ -126,6 +245,7 @@ def post_process(path: Path, spec: dict[str, str]) -> None:
     if not text.startswith("# Copyright"):
         text = header + "\n" + text
     path.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
+    apply_labels(path)
 
 
 def generate_one(spec: dict[str, str], module_dir: Path, schema_dir: Path) -> Path:
