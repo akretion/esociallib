@@ -12,9 +12,17 @@ Quick start::
     doc = parse(open("evtAdmissao.xml", "rb").read())
     print(doc.evt_admissao.trabalhador.cpf_trab)
     xml = render(doc)
+
+Signing and reference tables::
+
+    from esociallib import sign, verify, tabelas
+
+    signed = sign(xml, certificate_pem, private_key_pem)
+    verify(signed)
+    tabelas.codes("19")  # motivos de desligamento
 """
 
-from esociallib import validation
+from esociallib import assinatura, tabelas, validation
 from esociallib.api import (
     EVENTS,
     EventSpec,
@@ -24,6 +32,7 @@ from esociallib.api import (
     render,
     render_bytes,
 )
+from esociallib.assinatura import sign, verify
 from esociallib.validation import validate
 
 __version__ = "0.1.0"
@@ -32,11 +41,15 @@ __all__ = [
     "EVENTS",
     "EventSpec",
     "__version__",
+    "assinatura",
     "event",
     "event_of",
     "parse",
     "render",
     "render_bytes",
+    "sign",
+    "tabelas",
     "validate",
     "validation",
+    "verify",
 ]

@@ -1,0 +1,48 @@
+01,02,03,04,05,06,07,08,09,10,21,24,90,91,92
+101,Todas,S,S,S,S,N,N,N,N,N,S,S,N,S
+102,"{classTrib} igual a [21,22]",S,N,N,N,N,N,N,N,N,N,S,N,N
+103,{classTrib} diferente de [22],S,S,S,S,N,N,N,N,N,N,S,N,S
+104,"{classTrib} igual a [21,22]",N,N,N,N,N,N,N,N,N,N,N,S,N
+105,Todas,S,S,S,S,N,N,N,N,N,S,S,N,S
+106,Todas,S,S,S,S,N,N,N,N,N,S,S,N,S
+107,Todas,S,S,S,S,N,N,N,N,N,S,S,N,S
+108,Todas,S,S,S,S,N,N,N,N,N,S,S,N,S
+111,Todas,S,S,S,S,N,N,N,N,N,S,S,N,S
+201,{classTrib} igual a [09],S,N,N,N,N,N,N,S,N,N,N,N,N
+202,"{classTrib} diferente de [21,22]",S,N,N,N,N,N,N,N,S,N,N,N,N
+301,"{classTrib} igual a [80,85]",S,S,N,N,N,N,N,N,N,N,N,N,S
+302,"{classTrib} igual a [13,80,85,99]",S,S,N,N,N,N,N,N,N,N,N,N,S
+303,"{classTrib} igual a [80,85]",S,N,N,N,N,N,N,N,N,N,N,N,S
+304,"{classTrib} igual a [80,85]",S,N,N,N,N,N,N,N,N,N,N,N,S
+305,"{tpInsc} igual a [1] (PJ) e {classTrib} igual a [13,80,85,99]",S,N,N,N,N,N,N,N,N,N,N,N,S
+306,"{classTrib} igual a [13,80,85,99]",S,S,N,N,N,N,N,N,N,N,N,N,S
+307,"{classTrib} igual a [80,85]",S,S,N,N,N,N,N,N,N,N,N,N,S
+308,"{classTrib} igual a [80,85]",S,S,N,N,N,N,N,N,N,N,N,N,S
+309,"{classTrib} igual a [21,80,85]",S,S,N,N,N,N,N,N,N,N,S,N,S
+310,"{classTrib} igual a [80,85]",S,S,N,N,N,N,N,N,N,N,N,N,S
+311,"{classTrib} igual a [80,85]",S,N,N,N,N,N,N,N,N,N,N,N,S
+312,"{classTrib} igual a [80,85]",S,N,N,N,N,N,N,N,N,N,N,N,S
+313,"{classTrib} igual a [80,85]",S,N,N,N,N,N,N,N,N,N,N,N,S
+314,"{classTrib} igual a [80,85]",S,N,N,N,N,N,N,N,N,N,N,N,N
+401,"{classTrib} igual a [10,14]",S,N,N,N,N,N,N,N,N,S,N,N,N
+410,"{classTrib} igual a [13,80,85,99]",S,N,N,N,N,N,N,N,N,S,N,N,N
+501,"{classTrib} igual a [10,14]",S,N,N,N,N,N,N,N,N,S,N,N,N
+701,Todas,S,S,S,S,N,N,N,N,N,S,S,N,N
+711,Todas,S,S,S,S,N,N,N,N,N,S,S,N,N
+712,Todas,S,S,S,S,N,N,N,N,N,S,S,N,N
+721,"{tpInsc} igual a [1] (PJ) e {classTrib} diferente de [04,21,22]",S,S,N,N,N,N,N,N,N,N,N,N,S
+722,"{tpInsc} igual a [1] (PJ) e {classTrib} diferente de [04,21,22]",S,S,N,N,N,N,N,N,N,N,N,N,S
+723,"{classTrib} diferente de [04,21,22]",S,S,S,S,N,N,N,N,N,S,N,N,S
+731,"Todas, desde que {indCoop} (evento S-1000) seja igual a [1]",S,S,S,S,S,S,S,N,N,S,N,N,N
+734,"Todas, desde que {indCoop} (evento S-1000) seja igual a [1]",S,S,S,S,S,S,S,N,N,S,N,N,N
+738,"Todas, desde que {indCoop} (evento S-1000) seja igual a [2]",S,N,N,N,N,N,N,N,N,N,N,N,N
+741,Todas,S,S,S,S,N,N,N,N,N,S,S,N,N
+751,"{classTrib} diferente de [04,21,22]",S,N,N,N,N,N,N,N,N,N,N,N,N
+761,Todas,S,N,N,N,N,N,N,N,N,N,N,N,N
+771,{classTrib} igual a [85],S,N,N,N,N,N,N,N,N,N,N,N,N
+781,"{classTrib} igual a [80,99]",S,N,N,N,N,N,N,N,N,S,N,N,S
+901,Todas,S,S,N,N,N,N,N,N,N,S,S,N,N
+902,{classTrib} diferente de [22],S,S,N,N,N,N,N,N,N,S,N,N,N
+903,Todas,S,S,N,N,N,N,N,N,N,S,S,N,N
+904,{classTrib} diferente de [22],S,N,N,N,N,N,N,N,N,S,S,N,N
+906,"{classTrib} igual a [80,85]",S,S,N,N,N,N,N,N,N,N,N,N,S
