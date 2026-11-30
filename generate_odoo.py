@@ -93,11 +93,17 @@ def event_specs() -> list[dict[str, str]]:
     specs = []
     for xsd in sorted(SCHEMA_DIR.glob("evt*.xsd")):
         text = xsd.read_text(encoding="utf-8-sig")
-        code = re.search(r"<xs:documentation>\s*(S-\d{4})", text).group(1)
+        doc = re.search(
+            r"<xs:documentation>\s*(S-\d{4})\s*-\s*(.*?)</xs:documentation>",
+            text,
+            re.DOTALL,
+        )
+        code, description = doc.group(1), re.sub(r"\s+", " ", doc.group(2)).strip()
         namespace = re.search(r'targetNamespace="([^"]+)"', text).group(1)
         specs.append(
             {
                 "code": code,
+                "description": description,
                 "event": code[-4:],
                 "slug": camel_to_snake(xsd.stem),
                 "xsd": xsd.name,
@@ -219,11 +225,176 @@ def prune_dangling(module_dir: Path) -> list[str]:
     return pruned
 
 
+EVENT_TEMPLATE: Final = '''from odoo.addons.spec_driven_model.models import spec_models, spec_view
+
+
+class Esocial{code}(spec_models.StackedModel, spec_view.SpecViewMixin):
+    """{description}"""
+
+    _name = "l10n_br_esocial.event.{code}"
+    _description = "S-{code} {description}"
+
+    _inherit = ["esocial.{code}.esocial{code}"]
+
+    _esocial{code}_odoo_module = (
+        "odoo.addons.{spec_module}.models.v_s_01_03_00.{slug}"
+    )
+    _esocial{code}_stacking_mixin = "esocial.{code}.esocial{code}"
+
+    def _get_spec_view_page_title(self, spec_prefix):
+        if spec_prefix == "esocial{code}":
+            return "S-{code} {short_title}"
+        return super()._get_spec_view_page_title(spec_prefix)
+'''
+
+
+GROUPS: Final = (
+    ("tabelas", "Tabelas", range(1000, 1100), 10),
+    ("nao_periodicos", "Não periódicos", range(2100, 2600), 20),
+    ("periodicos", "Periódicos", range(1100, 2100), 30),
+    ("exclusao", "Exclusão", range(3000, 3600), 40),
+    ("totalizadores", "Totalizadores", range(5000, 5600), 50),
+    ("processo", "Processo trabalhista", range(8200, 8300), 60),
+)
+
+
+def group_of(code: str) -> tuple[str, str, int]:
+    """Return (xml_id suffix, label, sequence) of the menu group of an event."""
+    number = int(code[-4:])
+    for suffix, label, codes, sequence in GROUPS:
+        if number in codes:
+            return suffix, label, sequence
+    return "outros", "Outros", 90
+
+
+def short_description(description: str, limit: int = 60) -> str:
+    """``S-2200 - Cadastramento Inicial do Vínculo...`` -> a menu label."""
+    text = description.strip()
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,-")
+    return cut + "…"
+
+
+def write_business_module(
+    module_dir: Path, specs: list[dict[str, str]], spec_module: str
+) -> list[str]:
+    """Generate the concrete event models, actions and menus of l10n_br_esocial.
+
+    One sub-package per event (``models/s2200/``), each declaring its own
+    ``spec_schema``/``spec_version`` so ``_spec_prefix()`` resolves to
+    ``esocial2200`` and the per-event ``_esocial2200_*`` settings are found.
+    """
+    written: list[str] = []
+    (module_dir / "models").mkdir(parents=True, exist_ok=True)
+    (module_dir / "views").mkdir(parents=True, exist_ok=True)
+
+    imports = []
+    for spec in specs:
+        slug = spec["slug"]
+        code = spec["event"]
+        title = spec["description"]
+        short_title = short_description(spec["description"])
+        package = module_dir / "models" / f"s{code}"
+        package.mkdir(parents=True, exist_ok=True)
+        (package / "__init__.py").write_text(
+            'spec_schema = "esocial"\n'
+            f'spec_version = "{code}"\n\n'
+            "from . import event  # noqa: E402\n",
+            encoding="utf-8",
+        )
+        (package / "event.py").write_text(
+            EVENT_TEMPLATE.format(
+                code=code,
+                slug=slug,
+                spec_module=spec_module,
+                description=title,
+                short_title=short_title,
+            ),
+            encoding="utf-8",
+        )
+        imports.append(f"from . import s{code}")
+        written.append(f"models/s{code}")
+
+    (module_dir / "models" / "__init__.py").write_text(
+        "\n".join(sorted(imports)) + "\n", encoding="utf-8"
+    )
+    written.append("models/__init__.py")
+
+    # one menu per logical group, one action per event
+    lines = [
+        '<?xml version="1.0" encoding="utf-8" ?>',
+        "<odoo>",
+        '    <menuitem id="menu_l10n_br_esocial_root" name="eSocial" sequence="60" />',
+    ]
+    for suffix, label, _codes, sequence in GROUPS:
+        lines.append(
+            f'    <menuitem id="menu_l10n_br_esocial_{suffix}" name="{label}"'
+            f' parent="menu_l10n_br_esocial_root" sequence="{sequence}" />'
+        )
+    for index, spec in enumerate(sorted(specs, key=lambda s: s["code"]), start=1):
+        code = spec["event"]
+        suffix, _label, _sequence = group_of(spec["code"])
+        title = spec["description"]
+        menu_title = f"S-{code} {short_description(spec['description'])}"
+        lines.extend(
+            [
+                f'    <record id="action_l10n_br_esocial_event_{code}"'
+                ' model="ir.actions.act_window">',
+                f"        <field name=\"name\">{title}</field>",
+                f'        <field name="res_model">l10n_br_esocial.event.{code}</field>',
+                '        <field name="view_mode">list,form</field>',
+                "    </record>",
+                f'    <menuitem id="menu_l10n_br_esocial_event_{code}"'
+                f' parent="menu_l10n_br_esocial_{suffix}"'
+                f' action="action_l10n_br_esocial_event_{code}"'
+                f' sequence="{index}" />',
+            ]
+        )
+    lines.append("</odoo>")
+    (module_dir / "views" / "esocial_events.xml").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+    written.append("views/esocial_events.xml")
+
+    csv = [
+        "id,name,model_id:id,group_id:id,"
+        "perm_read,perm_write,perm_create,perm_unlink"
+    ]
+    for spec in sorted(specs, key=lambda s: s["code"]):
+        code = spec["event"]
+        csv.append(
+            f"access_l10n_br_esocial_event_{code},"
+            f"l10n_br_esocial.event.{code},"
+            f"model_l10n_br_esocial_event_{code},"
+            "base.group_user,1,1,1,1"
+        )
+    (module_dir / "security" / "ir.model.access.csv").write_text(
+        "\n".join(csv) + "\n", encoding="utf-8"
+    )
+    written.append("security/ir.model.access.csv")
+    return written
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--module", required=False, help="target Odoo module dir")
     parser.add_argument("--events", nargs="*", help="event slugs (default: all)")
     parser.add_argument("--list", action="store_true", help="print the catalogue")
+    parser.add_argument(
+        "--business-module",
+        help="l10n_br_esocial dir: also (re)generate its models, views and ACLs",
+    )
+    parser.add_argument(
+        "--business-events",
+        nargs="*",
+        help="event slugs for the business module (default: the selected ones)",
+    )
+    parser.add_argument(
+        "--spec-module",
+        default="l10n_br_esocial_spec",
+        help="technical name of the generated spec module",
+    )
     args = parser.parse_args(argv)
 
     specs = event_specs()
@@ -233,11 +404,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n{len(specs)} events")
         return 0
 
-    if not args.module:
+    if not args.module and not args.business_module:
         parser.error("--module is required (or use --list)")
-    module_dir = Path(args.module).expanduser().resolve()
-    if not (module_dir / "__manifest__.py").exists():
-        parser.error(f"{module_dir} is not an Odoo module")
+    module_dir = None
+    if args.module:
+        module_dir = Path(args.module).expanduser().resolve()
+        if not (module_dir / "__manifest__.py").exists():
+            parser.error(f"{module_dir} is not an Odoo module")
 
     selected = specs
     if args.events:
@@ -247,7 +420,6 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"unknown event(s): {', '.join(sorted(unknown))}")
         selected = [spec for spec in specs if spec["slug"] in set(args.events)]
 
-    os.chdir(module_dir)
     os.environ.update(
         {
             "XSDATA_SCHEMA": "esocial",
@@ -255,19 +427,44 @@ def main(argv: list[str] | None = None) -> int:
             "XSDATA_CURRENCY_FIELD": "brl_currency_id",
         }
     )
-    (module_dir / "models" / SCHEMA_VERSION_DIR).mkdir(parents=True, exist_ok=True)
-    work_schemas = prepare_schemas(Path(tempfile.mkdtemp(prefix="esocial_odoo_xsd_")))
+    if module_dir:
+        (module_dir / "models" / SCHEMA_VERSION_DIR).mkdir(
+            parents=True, exist_ok=True
+        )
+        # xsdata writes to ./<package>/... so the generator runs from the module
+        os.chdir(module_dir)
+        work_schemas = prepare_schemas(
+            Path(tempfile.mkdtemp(prefix="esocial_odoo_xsd_"))
+        )
+        for index, spec in enumerate(selected, start=1):
+            print(
+                f"[{index}/{len(selected)}] {spec['code']} {spec['slug']}",
+                flush=True,
+            )
+            os.environ["XSDATA_VERSION"] = spec["event"]
+            path = generate_one(spec, module_dir, work_schemas)
+            models = len(re.findall(r"_name = ", path.read_text(encoding="utf-8")))
+            if models < 2:
+                raise SystemExit(f"{path}: only {models} model(s) generated")
+            print(f"    {models} abstract models")
 
-    for index, spec in enumerate(selected, start=1):
-        print(f"[{index}/{len(selected)}] {spec['code']} {spec['slug']}", flush=True)
-        os.environ["XSDATA_VERSION"] = spec["event"]
-        path = generate_one(spec, module_dir, work_schemas)
-        models = len(re.findall(r"_name = ", path.read_text(encoding="utf-8")))
-        if models < 2:
-            raise SystemExit(f"{path}: only {models} model(s) generated")
-        print(f"    {models} abstract models")
+        write_init(module_dir, selected)
 
-    write_init(module_dir, selected)
+    if args.business_module:
+        business = Path(args.business_module).expanduser().resolve()
+        if not (business / "__manifest__.py").exists():
+            parser.error(f"{business} is not an Odoo module")
+        wanted = args.business_events or [spec["slug"] for spec in selected]
+        known = {spec["slug"] for spec in specs}
+        unknown = set(wanted) - known
+        if unknown:
+            parser.error(f"unknown event(s): {', '.join(sorted(unknown))}")
+        targets = [spec for spec in specs if spec["slug"] in set(wanted)]
+        written = write_business_module(business, targets, args.spec_module)
+        print(f"business module: {len(written)} path(s) written in {business}")
+
+    if not module_dir:
+        return 0
 
     for line in prune_dangling(module_dir):
         print(f"    PRUNED {line}")
