@@ -87,6 +87,32 @@ def wsdl(name: str) -> Path:
         raise KeyError(f"unknown service {name!r}: {sorted(matches)}") from None
 
 
+LOTE_GROUPS: Final = {
+    1: "Eventos de tabela (S-1000..S-1099)",
+    2: "Eventos não periódicos (S-2190..S-2418)",
+    3: "Eventos periódicos (S-1200..S-1299)",
+}
+"""A lote carries events of ONE group only (the ``grupo`` attribute of the XSD,
+whose semantics come from the MOD): the gateway rejects a mixed lote."""
+
+
+def lote_group(code: str) -> int | None:
+    """eSocial lote group of an event (``None`` when it is not derivable).
+
+    S-3000 (exclusão) inherits the group of the event it excludes, and the
+    totalizers are *received*, not sent: for those the caller passes ``grupo``
+    explicitly rather than us guessing.
+    """
+    number = int(code.replace("S-", ""))
+    if 1000 <= number <= 1099:
+        return 1
+    if 2190 <= number <= 2499:
+        return 2
+    if 1100 <= number <= 2099:
+        return 3
+    return None
+
+
 def _q(tag: str) -> str:
     return f"{{{NS}}}{tag}"
 
@@ -96,6 +122,8 @@ def lote(
     tp_insc: str,
     nr_insc: str,
     transmissor: tuple[str, str] | None = None,
+    grupo: int | None = None,
+    codes: Iterable[str] | None = None,
 ) -> bytes:
     """Wrap already-signed events in the ``envioLoteEventos`` envelope.
 
@@ -109,9 +137,24 @@ def lote(
     if not 1 <= len(events) <= MAX_EVENTS:
         raise ValueError(f"a lote carries 1..{MAX_EVENTS} events, got {len(events)}")
 
+    if grupo is None:
+        if codes is None:
+            raise ValueError(
+                "pass `codes` (the event codes, e.g. ['S-1000']) or `grupo`: "
+                "a lote must be homogeneous and S-3000 has no group of its own"
+            )
+        groups = {lote_group(code) for code in codes}
+        if None in groups or len(groups) != 1:
+            raise ValueError(
+                f"cannot derive one lote group from {list(codes)}: pass `grupo`"
+            )
+        grupo = groups.pop()
+    if grupo not in LOTE_GROUPS:
+        raise ValueError(f"invalid lote grupo {grupo}: {sorted(LOTE_GROUPS)}")
+
     root = etree.Element(_q("eSocial"), nsmap={None: NS})
     envio = etree.SubElement(root, _q("envioLoteEventos"))
-    envio.set("grupo", "1")
+    envio.set("grupo", str(grupo))
     empregador = etree.SubElement(envio, _q("ideEmpregador"))
     etree.SubElement(empregador, _q("tpInsc")).text = str(tp_insc)
     etree.SubElement(empregador, _q("nrInsc")).text = nr_insc
