@@ -378,15 +378,23 @@ class Esocial{code}(spec_models.StackedModel, spec_view.SpecViewMixin):
 # (suffix, label, event codes, sequence, menu parent)
 GROUPS: Final = (
     ("tabelas", "Tabelas", range(1000, 1100), 10, "settings"),
-    ("nao_periodicos", "Não periódicos", range(2100, 2600), 20, "root"),
-    ("periodicos", "Periódicos", range(1100, 2100), 30, "root"),
-    ("exclusao", "Exclusão", range(3000, 3600), 40, "root"),
-    ("totalizadores", "Totalizadores", range(5000, 5600), 50, "root"),
-    ("processo", "Processo trabalhista", range(8200, 8300), 60, "root"),
+    ("nao_periodicos", "Não periódicos", range(2100, 2600), 20, "expert"),
+    ("periodicos", "Periódicos", range(1100, 2100), 30, "expert"),
+    ("exclusao", "Exclusão", range(3000, 3600), 40, "expert"),
+    ("totalizadores", "Totalizadores", range(5000, 5600), 50, "expert"),
+    ("processo", "Processo trabalhista", range(8200, 8300), 60, "expert"),
 )
 
 # The reference tables (S-1000..S-1070) are configuration data, not events the
 # user creates: they belong under eSocial > Settings, like any other mapping.
+# The per-event schema forms are the reference, not the daily UI: DP users work
+# through the task menus (Admissões, Remuneração, Pendências) and only an
+# administrator opens a raw leiaute form.
+EXPERT_MENU: Final = (
+    '    <menuitem id="menu_l10n_br_esocial_expert" name="Expert"'
+    ' parent="menu_l10n_br_esocial_root" sequence="80"'
+    ' groups="l10n_br_esocial.group_esocial_manager" />'
+)
 SETTINGS_MENU: Final = (
     '    <menuitem id="menu_l10n_br_esocial_settings" name="Settings"'
     ' parent="menu_l10n_br_esocial_root" sequence="90"'
@@ -514,13 +522,13 @@ def write_business_module(
         "<odoo>",
         '    <menuitem id="menu_l10n_br_esocial_root" name="eSocial" sequence="60" />',
     ]
+    lines.append(EXPERT_MENU)
     lines.append(SETTINGS_MENU)
     for suffix, label, _codes, sequence, parent in GROUPS:
-        parent_id = (
-            "menu_l10n_br_esocial_settings"
-            if parent == "settings"
-            else "menu_l10n_br_esocial_root"
-        )
+        parent_id = {
+            "settings": "menu_l10n_br_esocial_settings",
+            "expert": "menu_l10n_br_esocial_expert",
+        }.get(parent, "menu_l10n_br_esocial_root")
         lines.append(
             f'    <menuitem id="menu_l10n_br_esocial_{suffix}" name="{label}"'
             f' parent="{parent_id}" sequence="{sequence}" />'
@@ -557,11 +565,19 @@ def write_business_module(
     ]
     for spec in sorted(specs, key=lambda s: s["code"]):
         code = spec["event"]
+        # an operator works with the event but does not delete it; only the
+        # eSocial manager does (the models used to grant 1,1,1,1 to every user)
         csv.append(
             f"access_l10n_br_esocial_event_{code},"
             f"l10n_br_esocial.event.{code},"
             f"model_l10n_br_esocial_event_{code},"
-            "base.group_user,1,1,1,1"
+            "l10n_br_esocial.group_esocial_user,1,1,1,0"
+        )
+        csv.append(
+            f"access_l10n_br_esocial_event_{code}_manager,"
+            f"l10n_br_esocial.event.{code} manager,"
+            f"model_l10n_br_esocial_event_{code},"
+            "l10n_br_esocial.group_esocial_manager,1,1,1,1"
         )
     # Odoo only imports a CSV whose file name is the model name, so the ACLs
     # must all live in security/ir.model.access.csv: keep the hand-written rows
