@@ -4,19 +4,22 @@
 
 eSocial is stricter than the fiscal documents: the ``Signature`` element is
 **mandatory inside every event** (the XSDs make it a required child of the event
-root, ``minOccurs=1``), and the accepted algorithms are the old ones:
+root, ``minOccurs=1``), and the parameters are fixed by the "Manual de Orientação
+do Desenvolvedor" v1.16, §6.7 — which switched from SHA-1 to SHA-256 in v1.2
+(14/02/2017):
 
 * ``SignedInfo/CanonicalizationMethod``: ``http://www.w3.org/TR/2001/REC-xml-c14n-20010315``
   (inclusive C14N, no comments);
-* ``SignatureMethod``: ``http://www.w3.org/2000/09/xmldsig#rsa-sha1``;
+* ``SignatureMethod``: ``http://www.w3.org/2001/04/xmldsig-more#rsa-sha256``;
 * ``Reference URI=""`` (the whole document) with the ``enveloped-signature``
   transform followed by C14N;
-* ``DigestMethod``: ``http://www.w3.org/2000/09/xmldsig#sha1``.
+* ``DigestMethod``: ``http://www.w3.org/2001/04/xmlenc#sha256``;
+* ``KeyInfo``: end-entity certificate only (``EndCertOnly``).
 
-RSA-SHA1 is not a choice: it is what the eSocial gateway validates (defined by
-the "Manual de Orientação do Desenvolvedor"). This module implements exactly
-that envelope with ``cryptography`` + ``lxml``, and nothing else — signing is
-delegated to nothing, so it can be used without the ``erpbrasil`` stack.
+Note that the vendored ``xmldsig-core-schema.xsd`` only declares ``Algorithm`` as
+``anyURI``: an XSD validation therefore accepts any algorithm, which is why a
+SHA-1 signature could look "valid" for years. The manual is the authority here,
+not the schema.
 
 Usage::
 
@@ -41,8 +44,8 @@ from lxml import etree
 
 DSIG: Final = "http://www.w3.org/2000/09/xmldsig#"
 C14N: Final = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"
-RSA_SHA1: Final = "http://www.w3.org/2000/09/xmldsig#rsa-sha1"
-SHA1: Final = "http://www.w3.org/2000/09/xmldsig#sha1"
+RSA_SHA256: Final = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
+SHA256: Final = "http://www.w3.org/2001/04/xmlenc#sha256"
 ENVELOPED: Final = "http://www.w3.org/2000/09/xmldsig#enveloped-signature"
 
 
@@ -64,7 +67,7 @@ def _load_key(private_key: bytes | str, password: bytes | str | None = None):
 
 
 def _digest_of_reference(root: etree._Element) -> bytes:
-    """SHA1 of the document with the signature element removed.
+    """SHA-256 of the document with the signature element removed.
 
     That is what the ``enveloped-signature`` transform means: the signature is
     taken out of the node-set before the following C14N transform runs.
@@ -72,7 +75,7 @@ def _digest_of_reference(root: etree._Element) -> bytes:
     clone = etree.fromstring(etree.tostring(root))
     for sig in clone.findall(_q("Signature")):
         clone.remove(sig)
-    return hashlib.sha1(canonicalize(clone)).digest()
+    return hashlib.sha256(canonicalize(clone)).digest()
 
 
 def _build_signature(digest_b64: str, cert_b64: str) -> etree._Element:
@@ -82,7 +85,7 @@ def _build_signature(digest_b64: str, cert_b64: str) -> etree._Element:
     c14n_method = etree.SubElement(signed_info, _q("CanonicalizationMethod"))
     c14n_method.set("Algorithm", C14N)
     signature_method = etree.SubElement(signed_info, _q("SignatureMethod"))
-    signature_method.set("Algorithm", RSA_SHA1)
+    signature_method.set("Algorithm", RSA_SHA256)
 
     reference = etree.SubElement(signed_info, _q("Reference"))
     reference.set("URI", "")
@@ -91,7 +94,7 @@ def _build_signature(digest_b64: str, cert_b64: str) -> etree._Element:
         transform = etree.SubElement(transforms, _q("Transform"))
         transform.set("Algorithm", algorithm)
     digest_method = etree.SubElement(reference, _q("DigestMethod"))
-    digest_method.set("Algorithm", SHA1)
+    digest_method.set("Algorithm", SHA256)
     digest_value = etree.SubElement(reference, _q("DigestValue"))
     digest_value.text = digest_b64
 
@@ -109,7 +112,7 @@ def sign(
     private_key: bytes | str | None = None,
     password: bytes | str | None = None,
 ) -> bytes:
-    """Return the event serialized with its C14N/RSA-SHA1 ``Signature``.
+    """Return the event serialized with its C14N/RSA-SHA256 ``Signature``.
 
     ``certificate`` is the PEM certificate; ``private_key`` defaults to
     ``certificate`` itself when the caller passes a single PEM file holding both
@@ -133,13 +136,13 @@ def sign(
     root.append(signature)
 
     signed_info = signature.find(_q("SignedInfo"))
-    value = key.sign(canonicalize(signed_info), padding.PKCS1v15(), hashes.SHA1())
+    value = key.sign(canonicalize(signed_info), padding.PKCS1v15(), hashes.SHA256())
     signature.find(_q("SignatureValue")).text = base64.b64encode(value).decode()
     return etree.tostring(root, xml_declaration=False)
 
 
 def verify(xml: bytes | str, certificate: bytes | str | None = None) -> bool:
-    """Check the reference digest and the RSA signature.
+    """Check the reference digest and the RSA-SHA256 signature.
 
     ``certificate`` may be omitted: the embedded ``X509Certificate`` is then
     used, which proves the signature is *internally consistent* but not that the
@@ -172,7 +175,7 @@ def verify(xml: bytes | str, certificate: bytes | str | None = None) -> bool:
     value = base64.b64decode(signature.find(_q("SignatureValue")).text)
     try:
         cert.public_key().verify(
-            value, canonicalize(signed_info), padding.PKCS1v15(), hashes.SHA1()
+            value, canonicalize(signed_info), padding.PKCS1v15(), hashes.SHA256()
         )
     except Exception:  # noqa: BLE001 - any verification failure means "not valid"
         return False

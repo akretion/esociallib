@@ -206,7 +206,7 @@ class Transmissao:
         pkcs12_password: str = "",
         fake_certificate: bool = False,
         timeout: float = 30.0,
-        verify_ssl: bool = False,
+        verify_ssl: bool = True,
     ):
         if ambiente not in ENDPOINTS:
             raise ValueError(f"unknown ambiente {ambiente!r}: {sorted(ENDPOINTS)}")

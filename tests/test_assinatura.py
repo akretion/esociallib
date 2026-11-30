@@ -84,7 +84,7 @@ def test_signature_verifies_and_detects_tampering(pkcs12):
 
 
 def test_signature_shape_follows_the_manual(pkcs12):
-    """C14N + rsa-sha1 + enveloped reference: what the gateway validates."""
+    """C14N + rsa-sha256 + enveloped reference: MOD v1.16 §6.7."""
     cert_pem, key_pem = pkcs12
     signed = sign(_sample("s2200_evtAdmissao.xml"), cert_pem, key_pem)
     root = etree.fromstring(signed)
@@ -100,9 +100,11 @@ def test_signature_shape_follows_the_manual(pkcs12):
         info.find("ds:CanonicalizationMethod", ns).get("Algorithm")
         == "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"
     )
+    # SHA-256, not SHA-1: the manual switched in v1.2 (14/02/2017) and the XSD
+    # cannot catch a regression because Algorithm is a plain anyURI.
     assert (
         info.find("ds:SignatureMethod", ns).get("Algorithm")
-        == "http://www.w3.org/2000/09/xmldsig#rsa-sha1"
+        == "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
     )
     transforms = [
         t.get("Algorithm")
@@ -113,7 +115,7 @@ def test_signature_shape_follows_the_manual(pkcs12):
         "http://www.w3.org/TR/2001/REC-xml-c14n-20010315",
     ]
     assert info.find("ds:Reference/ds:DigestMethod", ns).get("Algorithm") == (
-        "http://www.w3.org/2000/09/xmldsig#sha1"
+        "http://www.w3.org/2001/04/xmlenc#sha256"
     )
     assert signature.find("ds:KeyInfo/ds:X509Data/ds:X509Certificate", ns) is not None
 
@@ -149,3 +151,24 @@ def test_sign_common_events_then_round_trip(sample, pkcs12):
     for sig in unsigned_root.findall("{http://www.w3.org/2000/09/xmldsig#}Signature"):
         unsigned_root.remove(sig)
     assert canonicalize(unsigned_root) == canonicalize(etree.fromstring(_sample(sample)))
+
+
+def test_digest_is_sha256_not_sha1(pkcs12):
+    """A regression to SHA-1 would still pass the XSD, so pin the digest itself."""
+    import base64
+    import hashlib
+
+    from esociallib.assinatura import canonicalize
+
+    cert_pem, key_pem = pkcs12
+    signed = sign(_sample("s3000_evtExclusao.xml"), cert_pem, key_pem)
+    root = etree.fromstring(signed)
+    ns = {"ds": "http://www.w3.org/2000/09/xmldsig#"}
+    claimed = root.find("ds:Signature/ds:SignedInfo/ds:Reference/ds:DigestValue", ns).text
+
+    clone = etree.fromstring(signed)
+    for sig in clone.findall("{http://www.w3.org/2000/09/xmldsig#}Signature"):
+        clone.remove(sig)
+    body = canonicalize(clone)
+    assert claimed == base64.b64encode(hashlib.sha256(body).digest()).decode()
+    assert claimed != base64.b64encode(hashlib.sha1(body).digest()).decode()
