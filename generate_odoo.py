@@ -503,9 +503,16 @@ ESTABLISHMENT_BLOCK: Final = '''
 
 
 # (xml id suffix, label, sequence, parent suffix, groups)
+# Domains declared by l10n_br_esocial itself: a generated family module plugs
+# into them and must not declare them again (duplicate xml id).
+HUB_DOMAINS: Final = frozenset(
+    {"vinculos", "folha", "transmissao", "configuracao", "tabelas"}
+)
+
 DOMAINS: Final = (
     ("vinculos", "Trabalhadores e vínculos", 10, "root", USER),
     ("folha", "Folha e remuneração", 20, "root", USER),
+    ("tsv", "Sem vínculo de emprego", 15, "root", USER),
     ("sst", "Saúde e segurança do trabalho", 30, "root", USER),
     ("transmissao", "Transmissão e retorno", 40, "root", USER),
     ("configuracao", "Configuração", 90, "root", "base.group_system"),
@@ -520,6 +527,14 @@ EVENT_MENUS: Final = {
     "2299": ("vinculos", "Desligamentos (S-2299)", USER),
     "1200": ("folha", "Remuneração — leiaute S-1200", MANAGER),
     "1210": ("folha", "Pagamentos (S-1210)", USER),
+    "1298": ("folha", "Reabertura (S-1298)", USER),
+    "2300": ("tsv", "Início (S-2300)", USER),
+    "2306": ("tsv", "Alteração (S-2306)", USER),
+    "2399": ("tsv", "Término (S-2399)", USER),
+    "2210": ("sst", "CAT (S-2210)", USER),
+    "2220": ("sst", "Monitoramento da saúde (S-2220)", USER),
+    "2221": ("sst", "Exame toxicológico (S-2221)", USER),
+    "2240": ("sst", "Agentes nocivos (S-2240)", USER),
     "1299": ("folha", "Fechamento (S-1299)", USER),
     "3000": ("transmissao", "Exclusões (S-3000)", USER),
 }
@@ -589,7 +604,10 @@ BUSINESS_HEADER: Final = """\
 
 
 def write_business_module(
-    module_dir: Path, specs: list[dict[str, str]], spec_module: str
+    module_dir: Path,
+    specs: list[dict[str, str]],
+    spec_module: str,
+    family_module: bool = False,
 ) -> list[str]:
     """Generate the concrete event models, actions and menus of l10n_br_esocial.
 
@@ -761,27 +779,40 @@ def write_business_module(
         )
         used_domains.add(parent)
 
-    lines = [
-        '<?xml version="1.0" encoding="utf-8" ?>',
-        "<odoo>",
-        '    <menuitem id="menu_l10n_br_esocial_root" name="eSocial" sequence="60" />',
-    ]
+    lines = ['<?xml version="1.0" encoding="utf-8" ?>', "<odoo>"]
+    if not family_module:
+        # a family module plugs into the root menu the hub already declares
+        lines.append(
+            '    <menuitem id="menu_l10n_br_esocial_root" name="eSocial" '
+            'sequence="60" />'
+        )
     for suffix, label, sequence, parent, groups in DOMAINS:
+        if family_module and suffix in HUB_DOMAINS:
+            # the hub already declares this parent: only the domain this family
+            # owns, and only when it is not the hub's
+            continue
         if suffix == "tabelas":
             if "tabelas" not in used_domains:
                 continue
         elif suffix != "configuracao" and suffix not in used_domains:
             continue
-        parent_id = (
-            "menu_l10n_br_esocial_root"
-            if parent == "root"
-            else f"menu_l10n_br_esocial_{parent}"
+        root = (
+            "l10n_br_esocial.menu_l10n_br_esocial_root"
+            if family_module
+            else "menu_l10n_br_esocial_root"
         )
+        parent_id = root if parent == "root" else f"menu_l10n_br_esocial_{parent}"
         lines.append(
             f'    <menuitem id="menu_l10n_br_esocial_{suffix}" name="{label}"'
             f' parent="{parent_id}" sequence="{sequence}" groups="{groups}" />'
         )
     for code, parent, label, groups, index in entries:
+        # a leaf whose domain belongs to the hub has to point at the hub's id
+        leaf_parent = (
+            f"l10n_br_esocial.menu_l10n_br_esocial_{parent}"
+            if family_module and parent in HUB_DOMAINS
+            else f"menu_l10n_br_esocial_{parent}"
+        )
         lines.extend(
             [
                 f'    <record id="action_l10n_br_esocial_event_{code}"'
@@ -792,7 +823,7 @@ def write_business_module(
                 "    </record>",
                 f'    <menuitem id="menu_l10n_br_esocial_event_{code}"'
                 f' name="{label}"'
-                f' parent="menu_l10n_br_esocial_{parent}"'
+                f' parent="{leaf_parent}"'
                 f' action="action_l10n_br_esocial_event_{code}"'
                 f' sequence="{index}" groups="{groups}" />',
             ]
@@ -854,6 +885,12 @@ def main(argv: list[str] | None = None) -> int:
         "--business-events",
         nargs="*",
         help="event slugs for the business module (default: the selected ones)",
+    )
+    parser.add_argument(
+        "--family-module",
+        action="store_true",
+        help="generate a module that plugs into an installed l10n_br_esocial: "
+        "no root menu (it exists already), ACLs on the hub groups",
     )
     parser.add_argument(
         "--spec-module",
@@ -925,7 +962,9 @@ def main(argv: list[str] | None = None) -> int:
         if unknown:
             parser.error(f"unknown event(s): {', '.join(sorted(unknown))}")
         targets = [spec for spec in specs if spec["slug"] in set(wanted)]
-        written = write_business_module(business, targets, args.spec_module)
+        written = write_business_module(
+            business, targets, args.spec_module, family_module=args.family_module
+        )
         print(f"business module: {len(written)} path(s) written in {business}")
 
     if not module_dir:
