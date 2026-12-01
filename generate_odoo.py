@@ -357,7 +357,7 @@ spec_version = "{code}"
 {employee_fields}{contract_fields}{company_fields}
 
 class Esocial{code}(spec_models.StackedModel, spec_view.SpecViewMixin):
-    """{description}"""
+{docstring_block}
 
     _name = "l10n_br_esocial.event.{code}"
 {description_block}
@@ -513,7 +513,9 @@ DOMAINS: Final = (
     ("vinculos", "Trabalhadores e vínculos", 10, "root", USER),
     ("folha", "Folha e remuneração", 20, "root", USER),
     ("tsv", "Sem vínculo de emprego", 15, "root", USER),
+    ("beneficiarios", "Entes públicos e beneficiários", 25, "root", USER),
     ("sst", "Saúde e segurança do trabalho", 30, "root", USER),
+    ("processos", "Processos trabalhistas", 35, "root", USER),
     ("transmissao", "Transmissão e retorno", 40, "root", USER),
     ("configuracao", "Configuração", 90, "root", "base.group_system"),
     ("tabelas", "Tabelas", 10, "configuracao", "base.group_system"),
@@ -551,10 +553,32 @@ DEFAULT_BY_FAMILY: Final = {
 }
 
 
+# The first digit of the event code only says which group the event belongs to,
+# not which domain a clerk looks in: 12xx is payroll, 24xx is the beneficiary of
+# a public entity, 25xx and 35xx are labour claims, 50xx/55xx are the returns,
+# 82xx annotate the worker record. The label stays the leiaute's own description.
+DOMAIN_BY_CODE: Final = {
+    **{code: ("folha", USER) for code in ("1202", "1207", "1260", "1270", "1280")},
+    **{
+        code: ("beneficiarios", USER)
+        for code in ("2400", "2405", "2410", "2416", "2418", "2420")
+    },
+    **{code: ("processos", USER) for code in ("2500", "2501", "2555", "3500")},
+    **{
+        code: ("transmissao", USER)
+        for code in ("5001", "5002", "5003", "5011", "5012", "5013", "5501", "5503")
+    },
+    **{code: ("vinculos", USER) for code in ("8200", "8299")},
+}
+
+
 def menu_target(code: str) -> tuple[str, str | None, str]:
     """Return (domain suffix, fixed label or None, groups) for an event."""
     if code in EVENT_MENUS:
         return EVENT_MENUS[code]
+    if code in DOMAIN_BY_CODE:
+        domain, groups = DOMAIN_BY_CODE[code]
+        return domain, None, groups
     parent, groups = DEFAULT_BY_FAMILY.get(code[0], ("transmissao", USER))
     return parent, None, groups
 
@@ -567,12 +591,29 @@ def _binding_block(code: str, module: str) -> str:
     return f'    _esocial{code}_binding_module = (\n        "{module}"\n    )'
 
 
-def _description_block(code: str, title: str) -> str:
-    """The ``_description`` line, wrapped only when it would break 88 columns."""
-    line = f'    _description = "S-{code} {title}"'
+def _docstring_block(code: str, title: str) -> str:
+    """The one line class docstring, truncated only when it would be too long."""
+    line = f'    """{title}"""'
     if len(line) <= 88:
         return line
-    return f'    _description = (\n        "S-{code} {title}"\n    )'
+    return f'    """{short_description(title, 60)}"""'
+
+
+def _description_block(code: str, title: str) -> str:
+    """The ``_description`` line, in the shape ruff-format will keep.
+
+    Three cases, in this order: one line when it fits; the parenthesised form
+    when the inner line fits (ruff-format keeps it — it only unwraps when the
+    result would be short enough); and otherwise the leiaute's own words on one
+    long line, silenced, because truncated labels read worse than a noqa.
+    """
+    single = f'    _description = "S-{code} {title}"'
+    if len(single) <= 88:
+        return single
+    inner = f'        "S-{code} {title}"'
+    if len(inner) <= 88:
+        return f"    _description = (\n{inner}\n    )"
+    return f"{single}  # noqa: E501"
 
 
 def _field_map_literal(name: str, mapping: dict[str, str], prefix: str) -> str:
@@ -640,6 +681,7 @@ def write_business_module(
                 spec_module=spec_module,
                 description=title,
                 description_block=_description_block(code, title),
+                docstring_block=_docstring_block(code, title),
                 binding_block=_binding_block(code, binding_module),
                 odoo_import=(
                     # ruff keeps the two imports apart: a blank line between them
